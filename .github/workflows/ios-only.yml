@@ -16,7 +16,12 @@ jobs:
           submodules: recursive
 
       - name: Select Xcode
-        run: xcodebuild -version
+        run: |
+          ls -d /Applications/Xcode*.app
+          NEWEST=$(ls -d /Applications/Xcode_2[6-9]*.app 2>/dev/null | sort -V | tail -1)
+          if [ -z "$NEWEST" ]; then echo "No Xcode 26+ on this runner"; exit 1; fi
+          sudo xcode-select -switch "$NEWEST"
+          xcodebuild -version
 
       # librashader is built by cargo for iOS; without this target CMake turns shader
       # support off and the app hides Shaders, while the build still passes.
