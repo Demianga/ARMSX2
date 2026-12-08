@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 #include <SDL3/SDL.h>
 
@@ -198,6 +199,15 @@ static void ARMSX2ApplyControllerStickResponse(
     y = std::clamp(y * scale, -1.0f, 1.0f);
 }
 
+// A lone Joy-Con (L) or (R), not a combined pair, which has real sticks.
+static bool ARMSX2IsSingleJoyCon(unsigned int gamepad_index, SDL_Gamepad* gamepad)
+{
+    if (gamepad_index >= ARMSX2_MAX_IOS_GAMEPADS || !s_gamepadIsJoyCon[gamepad_index].load(std::memory_order_relaxed))
+        return false;
+    const char* name = SDL_GetGamepadName(gamepad);
+    return !(name && (strstr(name, "L/R") || strstr(name, "Pair") || strstr(name, "pair")));
+}
+
 void ARMSX2ApplyIOSGamepadInput(unsigned int gamepad_index, SDL_Gamepad* gamepad, PadBase* pad, bool preserve_touch)
 {
     if (!gamepad || !pad)
@@ -274,6 +284,11 @@ void ARMSX2ApplyIOSGamepadInput(unsigned int gamepad_index, SDL_Gamepad* gamepad
             pad->Set(ps2Button, 0.0f);
     }
 
+    // Single Joy-Con: iOS reports its stick as a d-pad, so turn the d-pad into
+    // the PS2 left stick (3D games need the analog stick to move).
+    const bool single_joycon = ARMSX2IsSingleJoyCon(gamepad_index, gamepad);
+    u8 joycon_stick_mask = 0;
+
     struct DpadBinding
     {
         int map_index;
@@ -307,6 +322,15 @@ void ARMSX2ApplyIOSGamepadInput(unsigned int gamepad_index, SDL_Gamepad* gamepad
                                         && (gameplay_macro_input_mask & binding.native_bit) != 0)
             || (replay_macro_input_mask & binding.native_bit) != 0;
         pressed = pressed || native_pressed;
+
+        if (single_joycon) {
+            const bool mapped_to_physical_dpad = sdlBtn >= SDL_GAMEPAD_BUTTON_DPAD_UP && sdlBtn <= SDL_GAMEPAD_BUTTON_DPAD_RIGHT;
+            const bool physical_pressed = native_pressed || (mapped_to_physical_dpad && pressed);
+            if (physical_pressed)
+                joycon_stick_mask |= binding.native_bit;
+            // Keep d-pad rows bound to other buttons (e.g. - / +) working.
+            pressed = (!mapped_to_physical_dpad && sdlBtn >= 0) ? SDL_GetGamepadButton(gamepad, static_cast<SDL_GamepadButton>(sdlBtn)) : false;
+        }
 
         if (raw_native_pressed && native_pressed) {
             const u32 log_index = s_loggedNativeGamepadDpadApplyEvents.fetch_add(1, std::memory_order_relaxed);
@@ -353,6 +377,11 @@ void ARMSX2ApplyIOSGamepadInput(unsigned int gamepad_index, SDL_Gamepad* gamepad
     float ly = axis(SDL_GAMEPAD_AXIS_LEFTY);
     float rx = axis(SDL_GAMEPAD_AXIS_RIGHTX);
     float ry = axis(SDL_GAMEPAD_AXIS_RIGHTY);
+
+    if (single_joycon && joycon_stick_mask != 0 && std::fabs(lx) < 0.2f && std::fabs(ly) < 0.2f) {
+        lx = ((joycon_stick_mask & ARMSX2_NATIVE_DPAD_RIGHT) ? 1.0f : 0.0f) - ((joycon_stick_mask & ARMSX2_NATIVE_DPAD_LEFT) ? 1.0f : 0.0f);
+        ly = ((joycon_stick_mask & ARMSX2_NATIVE_DPAD_DOWN) ? 1.0f : 0.0f) - ((joycon_stick_mask & ARMSX2_NATIVE_DPAD_UP) ? 1.0f : 0.0f);
+    }
 
     const ARMSX2ControllerStickSettings& stick_settings = ARMSX2GetControllerStickSettings();
     ARMSX2ApplyControllerStickResponse(
