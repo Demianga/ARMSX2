@@ -22,6 +22,8 @@ jobs:
           if [ -z "$NEWEST" ]; then echo "No Xcode 26+ on this runner"; exit 1; fi
           sudo xcode-select -switch "$NEWEST"
           xcodebuild -version
+          # Xcode 26+ ships the Metal compiler as a separate download.
+          xcodebuild -downloadComponent MetalToolchain
 
       # librashader is built by cargo for iOS; without this target CMake turns shader
       # support off and the app hides Shaders, while the build still passes.
