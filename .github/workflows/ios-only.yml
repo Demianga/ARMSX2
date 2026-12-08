@@ -90,7 +90,7 @@ jobs:
         run: >
           cmake --build build/device --config Release
           -- -sdk iphoneos CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
-          "OTHER_SWIFT_FLAGS=-Xfrontend -solver-memory-threshold=2000000000 -Xfrontend -solver-expression-time-threshold=1200"
+          "OTHER_SWIFT_FLAGS=-Xfrontend -solver-memory-threshold -Xfrontend 2000000000 -Xfrontend -solver-expression-time-threshold=1200"
 
       - name: Package unsigned .ipa
         working-directory: platforms/ios
