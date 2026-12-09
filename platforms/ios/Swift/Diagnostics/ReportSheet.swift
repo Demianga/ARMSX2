@@ -44,10 +44,16 @@ struct ReportSheet: View {
     }
 
     private var controllerTargetOrder: [String] {
-        ["report.done"] + (frameThumb == nil ? [] : ["report.frame-remove"]) + ReportKind.allCases.indices.map { "report.chip.kind.\($0)" } + ["report.field.what"]
-            + ReportPlace.allCases.indices.map { "report.chip.place.\($0)" }
-            + ["report.field.scene", "report.photo"] + (photoThumb == nil ? [] : ["report.photo.remove"])
-            + (hasCrashPayload == false ? ["report.attach-crash"] : []) + ["report.share-zip", "report.copy-summary"]
+        var order: [String] = ["report.done"]
+        if frameThumb != nil { order.append("report.frame-remove") }
+        order.append(contentsOf: ReportKind.allCases.indices.map { "report.chip.kind.\($0)" })
+        order.append("report.field.what")
+        order.append(contentsOf: ReportPlace.allCases.indices.map { "report.chip.place.\($0)" })
+        order.append(contentsOf: ["report.field.scene", "report.photo"])
+        if photoThumb != nil { order.append("report.photo.remove") }
+        if hasCrashPayload == false { order.append("report.attach-crash") }
+        order.append(contentsOf: ["report.share-zip", "report.copy-summary"])
+        return order
     }
 
     var body: some View {

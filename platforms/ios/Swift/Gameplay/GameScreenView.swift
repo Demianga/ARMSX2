@@ -59,123 +59,7 @@ struct GameScreenView: View {
 
     var body: some View {
         GeometryReader { geo in
-            // The window.
-            let screen = CGSize(
-                width: geo.size.width + geo.safeAreaInsets.leading + geo.safeAreaInsets.trailing,
-                height: geo.size.height + geo.safeAreaInsets.top + geo.safeAreaInsets.bottom
-            )
-            let isLandscape = screen.width > screen.height
-
-            Group {
-                if isLandscape {
-                    let padInsets = landscapePadInsets(geo, screen: screen)
-                    let pad = effectiveVirtualPadVisible ? landscapePad(
-                        geo,
-                        screen: screen,
-                        layout: effectivePadLayoutSnapshot ?? PadLayoutStore.shared.snapshot(),
-                        skin: effectivePadSkinDescriptor,
-                        analogStickScale: settings.controller.analogStickScale
-                    ) : nil
-                    // Landscape: full-screen layout so pad coordinates match the layout editor.
-                    ZStack {
-                        PhoneGameSurface()
-                            .onTapGesture { revealMenuButtonBriefly() }
-                            .accessibilityElement(children: .ignore)
-                            .accessibilityLabel(Text("Game display"))
-                            .accessibilityAddTraits(.isImage)
-                            .accessibilityHint(Text("VoiceOver image recognition can read on-screen text."))
-                            .overlay { menuRevealTapCatcher }
-                        AccessibilityHUDMirror()
-                        if let pad {
-                            VirtualControllerView(
-                                isLandscape: true,
-                                layoutSnapshot: pad.layout,
-                                skinDescriptor: effectivePadSkinDescriptor,
-                                touchActionSession: touchActionSession,
-                                largeLayout: usesLargeLayout(windowSize: screen),
-                                fitScale: pad.scale
-                            )
-                            .padding(padInsets)
-                            .id(padRebuildToken)
-                            .gameplayLaunchChrome(visible: session.gameplayLaunchControlsVisible)
-                        }
-                        dynamicCrosshairOverlay
-                        menuButtonOverlay(noJITBelow: pad?.layout.reachesNoJITLabel(
-                            size: CGSize(width: screen.width - padInsets.leading - padInsets.trailing, height: screen.height),
-                            analogStickScale: CGFloat(settings.controller.analogStickScale)
-                        ) == true)
-                            .padding(padInsets)
-                            .gameplayLaunchChrome(visible: session.gameplayLaunchControlsVisible)
-                    }
-                    .ignoresSafeArea()
-                } else {
-                    // Portrait: the game below the Dynamic Island, the pad deck down to the home indicator.
-                    VStack(spacing: 0) {
-                        // The deck ignores the bottom inset, so it runs to the foot of the window.
-                        let deckHeight = screen.height - geo.safeAreaInsets.top
-                        // Tabletop only: a fold running down a portrait window leaves the layout alone.
-                        let fold = geo.activeFold(book: false)
-                        let (gameHeight, pad, _) = portraitGameSplit(
-                            width: geo.size.width,
-                            deckHeight: deckHeight,
-                            bottomInset: geo.safeAreaInsets.bottom,
-                            fold: fold,
-                            layout: effectiveVirtualPadVisible ? effectivePadLayoutSnapshot ?? PadLayoutStore.shared.snapshot() : nil,
-                            skin: effectivePadSkinDescriptor,
-                            analogStickScale: settings.controller.analogStickScale
-                        )
-                        PhoneGameSurface()
-                            .frame(height: gameHeight)
-                            .clipped()
-                            .onTapGesture { revealMenuButtonBriefly() }
-                            .accessibilityElement(children: .ignore)
-                            .accessibilityLabel(Text("Game display"))
-                            .accessibilityAddTraits(.isImage)
-                            .accessibilityHint(Text("VoiceOver image recognition can read on-screen text."))
-                            .overlay {
-                                ZStack {
-                                    menuRevealTapCatcher
-                                    AccessibilityHUDMirror()
-                                    dynamicCrosshairOverlay
-                                }
-                            }
-                        if let fold {
-                            Color.black.frame(height: fold.height)
-                        }
-
-                        if let pad {
-                            ZStack {
-                                Color.black
-                                VirtualControllerView(
-                                    layoutSnapshot: pad.layout,
-                                    skinDescriptor: effectivePadSkinDescriptor,
-                                    touchActionSession: touchActionSession,
-                                    largeLayout: usesLargeLayout(windowSize: screen),
-                                    fitScale: pad.scale
-                                )
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                .gameplayLaunchChrome(visible: session.gameplayLaunchControlsVisible)
-                            }
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .id(padRebuildToken)
-                        }
-                    }
-                    .overlay(alignment: .topTrailing) {
-                        if !menuButtonHidden || menuButtonRevealed {
-                            menuButtonCluster()
-                                .padding(.top, 8)
-                                .padding(.trailing, 4)
-                                .gameplayLaunchChrome(visible: session.gameplayLaunchControlsVisible)
-                        }
-                    }
-                    .ignoresSafeArea(.container, edges: .bottom)
-                    // Black fills the top safe area the game stays out of. The root is black only after a boot.
-                    .background(Color.black.ignoresSafeArea())
-                }
-            }
-            .preference(key: GameScreenSizePreferenceKey.self, value: screen)
-            // Off the safe region, not the preference: the status bar moves one, not the other.
-            .onChange(of: geo.size) { _, _ in syncFullscreenStateFromWindow() }
+            gameScreenContent(geo)
         }
         // Gameplay must not move when an overlay raises a keyboard.
         .ignoresSafeArea(.keyboard)
@@ -343,6 +227,136 @@ struct GameScreenView: View {
             feedback.consumePendingRetroAchievementsToast()
         }
         .persistentSystemOverlays(.hidden)
+    }
+
+    // Split out of body so the Swift type checker handles it in smaller pieces.
+    private func gameScreenContent(_ geo: GeometryProxy) -> some View {
+        // The window.
+        let screen = CGSize(
+            width: geo.size.width + geo.safeAreaInsets.leading + geo.safeAreaInsets.trailing,
+            height: geo.size.height + geo.safeAreaInsets.top + geo.safeAreaInsets.bottom
+        )
+
+        return Group {
+            if screen.width > screen.height {
+                gameScreenLandscape(geo, screen: screen)
+            } else {
+                gameScreenPortrait(geo, screen: screen)
+            }
+        }
+        .preference(key: GameScreenSizePreferenceKey.self, value: screen)
+        // Off the safe region, not the preference: the status bar moves one, not the other.
+        .onChange(of: geo.size) { _, _ in syncFullscreenStateFromWindow() }
+    }
+
+    @ViewBuilder
+    private func gameScreenLandscape(_ geo: GeometryProxy, screen: CGSize) -> some View {
+            let padInsets = landscapePadInsets(geo, screen: screen)
+            let pad = effectiveVirtualPadVisible ? landscapePad(
+                geo,
+                screen: screen,
+                layout: effectivePadLayoutSnapshot ?? PadLayoutStore.shared.snapshot(),
+                skin: effectivePadSkinDescriptor,
+                analogStickScale: settings.controller.analogStickScale
+            ) : nil
+            // Landscape: full-screen layout so pad coordinates match the layout editor.
+            ZStack {
+                PhoneGameSurface()
+                    .onTapGesture { revealMenuButtonBriefly() }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(Text("Game display"))
+                    .accessibilityAddTraits(.isImage)
+                    .accessibilityHint(Text("VoiceOver image recognition can read on-screen text."))
+                    .overlay { menuRevealTapCatcher }
+                AccessibilityHUDMirror()
+                if let pad {
+                    VirtualControllerView(
+                        isLandscape: true,
+                        layoutSnapshot: pad.layout,
+                        skinDescriptor: effectivePadSkinDescriptor,
+                        touchActionSession: touchActionSession,
+                        largeLayout: usesLargeLayout(windowSize: screen),
+                        fitScale: pad.scale
+                    )
+                    .padding(padInsets)
+                    .id(padRebuildToken)
+                    .gameplayLaunchChrome(visible: session.gameplayLaunchControlsVisible)
+                }
+                dynamicCrosshairOverlay
+                menuButtonOverlay(noJITBelow: pad?.layout.reachesNoJITLabel(
+                    size: CGSize(width: screen.width - padInsets.leading - padInsets.trailing, height: screen.height),
+                    analogStickScale: CGFloat(settings.controller.analogStickScale)
+                ) == true)
+                    .padding(padInsets)
+                    .gameplayLaunchChrome(visible: session.gameplayLaunchControlsVisible)
+            }
+            .ignoresSafeArea()
+    }
+
+    @ViewBuilder
+    private func gameScreenPortrait(_ geo: GeometryProxy, screen: CGSize) -> some View {
+            // Portrait: the game below the Dynamic Island, the pad deck down to the home indicator.
+            VStack(spacing: 0) {
+                // The deck ignores the bottom inset, so it runs to the foot of the window.
+                let deckHeight = screen.height - geo.safeAreaInsets.top
+                // Tabletop only: a fold running down a portrait window leaves the layout alone.
+                let fold = geo.activeFold(book: false)
+                let (gameHeight, pad, _) = portraitGameSplit(
+                    width: geo.size.width,
+                    deckHeight: deckHeight,
+                    bottomInset: geo.safeAreaInsets.bottom,
+                    fold: fold,
+                    layout: effectiveVirtualPadVisible ? effectivePadLayoutSnapshot ?? PadLayoutStore.shared.snapshot() : nil,
+                    skin: effectivePadSkinDescriptor,
+                    analogStickScale: settings.controller.analogStickScale
+                )
+                PhoneGameSurface()
+                    .frame(height: gameHeight)
+                    .clipped()
+                    .onTapGesture { revealMenuButtonBriefly() }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(Text("Game display"))
+                    .accessibilityAddTraits(.isImage)
+                    .accessibilityHint(Text("VoiceOver image recognition can read on-screen text."))
+                    .overlay {
+                        ZStack {
+                            menuRevealTapCatcher
+                            AccessibilityHUDMirror()
+                            dynamicCrosshairOverlay
+                        }
+                    }
+                if let fold {
+                    Color.black.frame(height: fold.height)
+                }
+
+                if let pad {
+                    ZStack {
+                        Color.black
+                        VirtualControllerView(
+                            layoutSnapshot: pad.layout,
+                            skinDescriptor: effectivePadSkinDescriptor,
+                            touchActionSession: touchActionSession,
+                            largeLayout: usesLargeLayout(windowSize: screen),
+                            fitScale: pad.scale
+                        )
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .gameplayLaunchChrome(visible: session.gameplayLaunchControlsVisible)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .id(padRebuildToken)
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                if !menuButtonHidden || menuButtonRevealed {
+                    menuButtonCluster()
+                        .padding(.top, 8)
+                        .padding(.trailing, 4)
+                        .gameplayLaunchChrome(visible: session.gameplayLaunchControlsVisible)
+                }
+            }
+            .ignoresSafeArea(.container, edges: .bottom)
+            // Black fills the top safe area the game stays out of. The root is black only after a boot.
+            .background(Color.black.ignoresSafeArea())
     }
 
     @ViewBuilder
