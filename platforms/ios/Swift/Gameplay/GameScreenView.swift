@@ -58,6 +58,12 @@ struct GameScreenView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        gameScreenLifecycleB(gameScreenLifecycleA(gameScreenOverlays(gameScreenBase)))
+            .persistentSystemOverlays(.hidden)
+    }
+
+    // body is split into stages so older Swift compilers can type-check it.
+    private var gameScreenBase: some View {
         GeometryReader { geo in
             gameScreenContent(geo)
         }
@@ -72,6 +78,10 @@ struct GameScreenView: View {
                 screenIsLandscape = landscape
             }
         }
+    }
+
+    private func gameScreenOverlays<Content: View>(_ content: Content) -> some View {
+        content
         .overlay {
             GameplayToastOverlays(feedback: feedback, livePreviewToast: overlay.runtimePerGameLivePreviewToast)
         }
@@ -104,6 +114,10 @@ struct GameScreenView: View {
         }
         .overlay(alignment: .top) { saveStateUndoOverlay }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: overlay.overlayRoute)
+    }
+
+    private func gameScreenLifecycleA<Content: View>(_ content: Content) -> some View {
+        content
         .onAppear {
             let nativeEmulationOnlyMode = ARMSX2Bridge.isEmulationOnlyModeActive()
             // Back on a stripped VM, do not recreate what Emulation-Only Mode released.
@@ -161,6 +175,10 @@ struct GameScreenView: View {
             guard let request, overlay.overlayRoute == .hidden else { return }
             shortcuts.handleEmulationControllerShortcut(request.shortcut)
         }
+    }
+
+    private func gameScreenLifecycleB<Content: View>(_ content: Content) -> some View {
+        content
         // Not scenePhase: this view lives in SDL's UIKit scene, where it stays .background.
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
             wasBackgrounded = true
@@ -226,7 +244,6 @@ struct GameScreenView: View {
         .onReceive(NotificationCenter.default.publisher(for: .ARMSX2RetroAchievements)) { _ in
             feedback.consumePendingRetroAchievementsToast()
         }
-        .persistentSystemOverlays(.hidden)
     }
 
     // Split out of body so the Swift type checker handles it in smaller pieces.
